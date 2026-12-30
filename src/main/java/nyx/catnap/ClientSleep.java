@@ -64,7 +64,7 @@ public final class ClientSleep {
 
     static void closeNow() {
         try {
-            if (instance != null && instance.bridge) GlfwBridge.allowClose();
+            if (instance != null && instance.bridge) WindowBridge.allowClose();
         } catch (Throwable ignored) {}
         Minecraft.getMinecraft().shutdown();
     }
@@ -75,10 +75,10 @@ public final class ClientSleep {
         try {
             Minecraft mc = Minecraft.getMinecraft();
             if (TrayBridge.add(s)) {
-                GlfwBridge.hide();
+                WindowBridge.hide();
                 s.hidden = true;
             } else {
-                GlfwBridge.iconify();
+                WindowBridge.iconify();
             }
             if (mc.theWorld != null) mc.displayGuiScreen(new GuiIngameMenu());
         } catch (Throwable t) {
@@ -120,20 +120,20 @@ public final class ClientSleep {
         if (!bridgeTried) {
             bridgeTried = true;
             try {
-                bridge = GlfwBridge.init();
-                System.out.println("[Catnap] GLFW close prompt " + (bridge ? "active" : "unavailable"));
+                bridge = WindowBridge.init();
+                System.out.println("[Catnap] close prompt " + (bridge ? "active" : "unavailable"));
             } catch (Throwable t) {
-                System.err.println("[Catnap] GLFW not available, minimize-sleep only: " + t);
+                System.err.println("[Catnap] SDL window hook not available, minimize-sleep only: " + t);
             }
         }
         boolean minimized;
         if (bridge) {
             try {
                 handleBridge(mc);
-                minimized = GlfwBridge.isMinimized();
+                minimized = WindowBridge.isMinimized();
             } catch (Throwable t) {
                 bridge = false;
-                System.err.println("[Catnap] GLFW bridge failed: " + t);
+                System.err.println("[Catnap] window bridge failed: " + t);
                 minimized = false;
             }
         } else {
@@ -165,7 +165,7 @@ public final class ClientSleep {
             if (hidden) {
                 hidden = false;
                 TrayBridge.remove();
-                GlfwBridge.show();
+                WindowBridge.show();
             }
         }
         if (quitRequested) {
@@ -174,7 +174,7 @@ public final class ClientSleep {
             closeNow();
             return;
         }
-        if (GlfwBridge.takeCloseAsked() && !(mc.currentScreen instanceof AskScreen)) {
+        if (WindowBridge.takeCloseAsked() && !(mc.currentScreen instanceof AskScreen)) {
             mc.displayGuiScreen(new AskScreen());
         }
     }
