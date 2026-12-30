@@ -7,6 +7,9 @@ import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiIngameMenu;
+
 import org.lwjgl.opengl.Display;
 
 import cpw.mods.fml.common.FMLCommonHandler;
@@ -15,18 +18,51 @@ import cpw.mods.fml.common.gameevent.TickEvent;
 
 /** Client only. Never touched on a dedicated server. */
 public final class ClientSleep {
+
     private static final long TRIM_EVERY_MS = 60_000L;
+    private static ClientSleep instance;
+
+    volatile boolean wakeRequested;
+    volatile boolean quitRequested;
 
     private Process helper;
     private OutputStream cmd;
     private boolean asleep;
+    private boolean hidden;
+    private boolean bridge;
+    private boolean bridgeTried;
     private long lastTrim;
 
     static void start() {
         ClientSleep s = new ClientSleep();
         if (s.launchHelper()) {
+            instance = s;
             FMLCommonHandler.instance().bus().register(s);
             Runtime.getRuntime().addShutdownHook(new Thread(s::stop, "catnap-stop"));
+        }
+    }
+
+    static void closeNow() {
+        try {
+            if (instance != null && instance.bridge) GlfwBridge.allowClose();
+        } catch (Throwable ignored) {}
+        Minecraft.getMinecraft().shutdown();
+    }
+
+    static void hideNow() {
+        ClientSleep s = instance;
+        if (s == null || !s.bridge) return;
+        try {
+            Minecraft mc = Minecraft.getMinecraft();
+            if (TrayBridge.add(s)) {
+                GlfwBridge.hide();
+                s.hidden = true;
+            } else {
+                GlfwBridge.iconify();
+            }
+            if (mc.theWorld != null) mc.displayGuiScreen(new GuiIngameMenu());
+        } catch (Throwable t) {
+            System.err.println("[Catnap] hide failed: " + t);
         }
     }
 
@@ -38,9 +74,16 @@ public final class ClientSleep {
             try (InputStream in = ClientSleep.class.getResourceAsStream("/catnap.ps1")) {
                 Files.copy(in, script.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
-            helper = new ProcessBuilder("powershell.exe", "-NoProfile", "-WindowStyle", "Hidden",
-                    "-ExecutionPolicy", "Bypass", "-File", script.getAbsolutePath(), pid)
-                    .redirectErrorStream(true)
+            helper = new ProcessBuilder(
+                "powershell.exe",
+                "-NoProfile",
+                "-WindowStyle",
+                "Hidden",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                script.getAbsolutePath(),
+                pid).redirectErrorStream(true)
                     .redirectOutput(ProcessBuilder.Redirect.to(new File(System.getProperty("java.io.tmpdir"), "catnap.log")))
                     .start();
             cmd = helper.getOutputStream();
@@ -54,13 +97,67 @@ public final class ClientSleep {
     @SubscribeEvent
     public void onTick(TickEvent.ClientTickEvent e) {
         if (e.phase != TickEvent.Phase.END || cmd == null) return;
-        boolean hidden = Display.isCreated() && !Display.isVisible();
+        Minecraft mc = Minecraft.getMinecraft();
+        if (!bridgeTried) {
+            bridgeTried = true;
+            try {
+                bridge = GlfwBridge.init();
+                System.out.println("[Catnap] GLFW close prompt " + (bridge ? "active" : "unavailable"));
+            } catch (Throwable t) {
+                System.err.println("[Catnap] GLFW not available, minimize-sleep only: " + t);
+            }
+        }
+        boolean minimized;
+        if (bridge) {
+            try {
+                handleBridge(mc);
+                minimized = GlfwBridge.isMinimized();
+            } catch (Throwable t) {
+                bridge = false;
+                System.err.println("[Catnap] GLFW bridge failed: " + t);
+                minimized = false;
+            }
+        } else {
+            minimized = Display.isCreated() && !Display.isVisible();
+        }
+        updateSleep(hidden || minimized);
+    }
+
+    @SubscribeEvent
+    public void onRender(TickEvent.RenderTickEvent e) {
+        if (e.phase != TickEvent.Phase.START || !asleep) return;
+        try {
+            Thread.sleep(hidden ? 200L : 100L);
+        } catch (InterruptedException ignored) {}
+    }
+
+    private void handleBridge(Minecraft mc) {
+        if (wakeRequested) {
+            wakeRequested = false;
+            if (hidden) {
+                hidden = false;
+                TrayBridge.remove();
+                GlfwBridge.show();
+            }
+        }
+        if (quitRequested) {
+            quitRequested = false;
+            TrayBridge.remove();
+            closeNow();
+            return;
+        }
+        if (GlfwBridge.takeCloseAsked() && !(mc.currentScreen instanceof AskScreen)) {
+            mc.displayGuiScreen(new AskScreen());
+        }
+    }
+
+    private void updateSleep(boolean wantSleep) {
         long now = System.currentTimeMillis();
-        if (hidden && !asleep) {
+        if (wantSleep && !asleep) {
             send("sleep");
             asleep = true;
             lastTrim = now;
-        } else if (!hidden && asleep) {
+        } else if (!wantSleep && asleep) {
             send("wake");
             asleep = false;
         } else if (asleep && now - lastTrim > TRIM_EVERY_MS) {
@@ -79,6 +176,7 @@ public final class ClientSleep {
     }
 
     private void stop() {
+        TrayBridge.remove();
         if (helper != null) helper.destroy();
     }
 }
