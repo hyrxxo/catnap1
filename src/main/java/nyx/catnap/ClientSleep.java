@@ -1,14 +1,15 @@
 package nyx.catnap;
 
 import java.io.File;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiIngameMenu;
+import net.minecraft.client.resources.I18n;
+import net.minecraftforge.client.event.GuiScreenEvent;
+import net.minecraftforge.common.MinecraftForge;
 
 import org.lwjgl.opengl.Display;
 
@@ -21,6 +22,24 @@ public final class ClientSleep {
 
     private static final long TRIM_EVERY_MS = 60_000L;
     private static ClientSleep instance;
+    private static final String SCRIPT = String.join(
+        "\n",
+        "param([int]$ProcId)",
+        "Add-Type @\"",
+        "using System;",
+        "using System.Runtime.InteropServices;",
+        "public static class N {",
+        "  [DllImport(\"psapi.dll\")] public static extern bool EmptyWorkingSet(IntPtr h);",
+        "}",
+        "\"@",
+        "$p = [Diagnostics.Process]::GetProcessById($ProcId)",
+        "while (($line = [Console]::In.ReadLine()) -ne $null) {",
+        "  switch ($line.Trim()) {",
+        "    'sleep' { $p.PriorityClass = 'BelowNormal'; [void][N]::EmptyWorkingSet($p.Handle) }",
+        "    'trim'  { [void][N]::EmptyWorkingSet($p.Handle) }",
+        "    'wake'  { $p.PriorityClass = 'Normal' }",
+        "  }",
+        "}");
 
     volatile boolean wakeRequested;
     volatile boolean quitRequested;
@@ -35,11 +54,12 @@ public final class ClientSleep {
 
     static void start() {
         ClientSleep s = new ClientSleep();
-        if (s.launchHelper()) {
-            instance = s;
-            FMLCommonHandler.instance().bus().register(s);
-            Runtime.getRuntime().addShutdownHook(new Thread(s::stop, "catnap-stop"));
-        }
+        s.launchHelper();
+        instance = s;
+        FMLCommonHandler.instance().bus().register(s);
+        MinecraftForge.EVENT_BUS.register(s);
+        Runtime.getRuntime().addShutdownHook(new Thread(s::stop, "catnap-stop"));
+        System.out.println("[Catnap] started, helper " + (s.cmd != null ? "running" : "NOT running"));
     }
 
     static void closeNow() {
@@ -71,9 +91,7 @@ public final class ClientSleep {
             String pid = ManagementFactory.getRuntimeMXBean().getName().split("@")[0];
             File script = File.createTempFile("catnap-", ".ps1");
             script.deleteOnExit();
-            try (InputStream in = ClientSleep.class.getResourceAsStream("/catnap.ps1")) {
-                Files.copy(in, script.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            }
+            Files.write(script.toPath(), SCRIPT.getBytes("UTF-8"));
             helper = new ProcessBuilder(
                 "powershell.exe",
                 "-NoProfile",
@@ -90,13 +108,14 @@ public final class ClientSleep {
             return true;
         } catch (Exception e) {
             System.err.println("[Catnap] helper failed to start: " + e);
+            e.printStackTrace();
             return false;
         }
     }
 
     @SubscribeEvent
     public void onTick(TickEvent.ClientTickEvent e) {
-        if (e.phase != TickEvent.Phase.END || cmd == null) return;
+        if (e.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getMinecraft();
         if (!bridgeTried) {
             bridgeTried = true;
@@ -121,6 +140,15 @@ public final class ClientSleep {
             minimized = Display.isCreated() && !Display.isVisible();
         }
         updateSleep(hidden || minimized);
+    }
+
+    @SubscribeEvent
+    public void onButton(GuiScreenEvent.ActionPerformedEvent.Pre e) {
+        if (!bridge || e.button == null || e.gui instanceof AskScreen) return;
+        if (I18n.format("menu.quit").equals(e.button.displayString)) {
+            e.setCanceled(true);
+            Minecraft.getMinecraft().displayGuiScreen(new AskScreen());
+        }
     }
 
     @SubscribeEvent
@@ -167,6 +195,7 @@ public final class ClientSleep {
     }
 
     private void send(String line) {
+        if (cmd == null) return;
         try {
             cmd.write((line + "\n").getBytes("UTF-8"));
             cmd.flush();
