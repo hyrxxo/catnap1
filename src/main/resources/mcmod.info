@@ -1,0 +1,8 @@
+[{
+  "modid": "catnap",
+  "name": "Catnap",
+  "description": "Hands RAM back to Windows and lowers CPU priority while the game window is minimized.",
+  "version": "1.2.0",
+  "mcversion": "1.7.10",
+  "authorList": ["nyxsteria"]
+}]
