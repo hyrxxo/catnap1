@@ -12,6 +12,7 @@ import java.lang.reflect.Proxy;
 final class WindowBridge {
 
     private static final int SDL_EVENT_WINDOW_CLOSE_REQUESTED = 0x210;
+    private static final int SDL_EVENT_QUIT = 0x100;
     private static final long SDL_WINDOW_MINIMIZED = 0x40L;
 
     private static Method getFlags;
@@ -93,7 +94,7 @@ final class WindowBridge {
     private static boolean keep(long event) {
         try {
             int type = (Integer) memGetInt.invoke(null, event);
-            if (type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && !allowClose) {
+            if ((type == SDL_EVENT_WINDOW_CLOSE_REQUESTED || type == SDL_EVENT_QUIT) && !allowClose) {
                 closeAsked = true;
                 return false;
             }

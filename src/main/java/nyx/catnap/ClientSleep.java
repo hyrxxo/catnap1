@@ -22,6 +22,8 @@ public final class ClientSleep {
 
     private static final long TRIM_EVERY_MS = 60_000L;
     private static ClientSleep instance;
+    private static volatile boolean closing;
+    private static java.lang.reflect.Field runningField;
     private static final String SCRIPT = String.join(
         "\n",
         "param([int]$ProcId)",
@@ -63,6 +65,7 @@ public final class ClientSleep {
     }
 
     static void closeNow() {
+        closing = true;
         try {
             if (instance != null && instance.bridge) WindowBridge.allowClose();
         } catch (Throwable ignored) {}
@@ -117,6 +120,7 @@ public final class ClientSleep {
     public void onTick(TickEvent.ClientTickEvent e) {
         if (e.phase != TickEvent.Phase.END) return;
         Minecraft mc = Minecraft.getMinecraft();
+        guardQuit(mc);
         if (!bridgeTried) {
             bridgeTried = true;
             try {
@@ -141,6 +145,33 @@ public final class ClientSleep {
         }
         updateSleep(hidden || minimized);
     }
+
+    private void guardQuit(Minecraft mc) {
+        try {
+            if (runningField == null) {
+                for (String n : new String[] { "field_71425_J", "running" }) {
+                    try {
+                        runningField = Minecraft.class.getDeclaredField(n);
+                        runningField.setAccessible(true);
+                        System.out.println("[Catnap] quit guard on field " + n);
+                        break;
+                    } catch (NoSuchFieldException ignored) {}
+                }
+                if (runningField == null) runningField = Minecraft.class.getDeclaredField("__none__");
+            }
+            if (!closing && !runningField.getBoolean(mc)) {
+                runningField.setBoolean(mc, true);
+                if (!(mc.currentScreen instanceof AskScreen)) mc.displayGuiScreen(new AskScreen());
+            }
+        } catch (Throwable t) {
+            if (!guardFailed) {
+                guardFailed = true;
+                System.err.println("[Catnap] quit guard unavailable: " + t);
+            }
+        }
+    }
+
+    private boolean guardFailed;
 
     @SubscribeEvent
     public void onButton(GuiScreenEvent.ActionPerformedEvent.Pre e) {
