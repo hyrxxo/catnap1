@@ -77,7 +77,13 @@ public final class ClientSleep {
         if (s == null || !s.bridge) return;
         try {
             Minecraft mc = Minecraft.getMinecraft();
-            if (TrayBridge.add(s)) {
+            final boolean[] trayOk = { false };
+            Thread tray = new Thread(() -> trayOk[0] = TrayBridge.add(s), "catnap-tray");
+            tray.setDaemon(true);
+            tray.start();
+            tray.join(3000L);
+            System.out.println("[Catnap] hide: tray " + (trayOk[0] ? "ready" : "unavailable, minimizing instead"));
+            if (trayOk[0]) {
                 WindowBridge.hide();
                 s.hidden = true;
             } else {
