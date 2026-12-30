@@ -159,7 +159,7 @@ public final class ClientSleep {
         } catch (InterruptedException ignored) {}
     }
 
-    private void handleBridge(Minecraft mc) {
+    private void handleBridge(Minecraft mc) throws Exception {
         if (wakeRequested) {
             wakeRequested = false;
             if (hidden) {
